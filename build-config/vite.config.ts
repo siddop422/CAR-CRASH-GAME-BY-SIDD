@@ -32,9 +32,19 @@ function singleFileOutput(): Plugin {
 
       let html = String(htmlAsset.source);
       const js = entry[0].code.replace(/<\/script/gi, '<\\/script');
-      const jsTag = /<script\b(?=[^>]*\bsrc=["'][^"']+["'])[^>]*>\s*<\/script>/i;
-      if (!jsTag.test(html)) throw new Error('Built HTML has no JavaScript entry tag.');
-      html = html.replace(jsTag, '<script type="module">' + js + '</script>');
+      const jsTag = /<script\b(?=[^>]*\bsrc=["'][^"']+["'])[^>]*>\s*<\/script>/gi;
+      const scriptTags = html.match(jsTag) || [];
+      if (!scriptTags.length) throw new Error('Built HTML has no JavaScript entry tag.');
+      if (scriptTags.some((tag) => !tag.includes(entry[0].fileName))) {
+        throw new Error('Generated HTML contains a script tag that does not match the one bundled entry.');
+      }
+      let inlinedScript = false;
+      const inlineScript = '<script type="module">' + js + '</script>';
+      html = html.replace(jsTag, () => {
+        if (inlinedScript) return '';
+        inlinedScript = true;
+        return inlineScript;
+      });
 
       const cssAssets = Object.values(bundle).filter(
         (item) => item.type === 'asset' && item.fileName.endsWith('.css')
