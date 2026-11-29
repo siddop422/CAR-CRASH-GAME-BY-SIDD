@@ -1,23 +1,28 @@
-# CAR CRASH GAME
+# CAR CRASH GAME — by SIDD
 
-A standalone 3D vehicle showcase and crash-physics simulator built with React, Three.js, and custom vehicle deformation/physics systems.
+**Version:** 1.0.0
 
-## Play
+## Downloads
 
-Open the published GitHub Pages build, or download the portable release and open `index.html` directly. The portable build is intended to work offline and does not require Node.js, npm, a server, or an installation.
+- **[Windows EXE](https://github.com/siddop422/CAR-CRASH-GAME-BY-SIDD/releases/download/v1.0.0/CarCrashGame-1.0.0.exe)** — compact Windows launcher (about 269 KB). It extracts the compressed game into your local app-data folder and opens it in your default browser. It uses your installed browser; it does not bundle a second browser.
+- **[Portable folder ZIP](https://github.com/siddop422/CAR-CRASH-GAME-BY-SIDD/releases/download/v1.0.0/CarCrashGame-1.0.0-Portable.zip)** — extract the ZIP, open the `CarCrashGame-Portable` folder, and double-click `index.html`.
+- **[Single HTML file](https://github.com/siddop422/CAR-CRASH-GAME-BY-SIDD/releases/download/v1.0.0/index.html)** — the full browser game in one file.
 
-## Windows app
+## Play offline
 
-The Windows `.exe` is a compact launcher that extracts the bundled offline game to your local app data folder and opens it in your default browser. It uses the browser already installed on Windows rather than bundling a second browser runtime.
+The portable ZIP includes the complete game in `index.html`. No Node.js, npm, local server, or internet connection is required to play. Use a recent desktop browser with WebGL enabled.
 
 ## Development
+
+The original Vite/React/Three.js application source is stored in `source/chunk-00.b64` through `source/chunk-07.b64` as a compact archive. The GitHub Actions workflow restores it, installs dependencies, builds and verifies the one-file HTML, compiles the Windows launcher, and updates the release assets.
+
+For a local development build:
 
 - Node.js 22+
 - `npm install`
 - `npm run build`
 
-The build produces a single-file `dist/index.html` with scripts and styles inlined for `file://` use.
+## Release
 
-## Version
-
-1.0.0
+- Release: [v1.0.0](https://github.com/siddop422/CAR-CRASH-GAME-BY-SIDD/releases/tag/v1.0.0)
+- Build workflow: [GitHub Actions](https://github.com/siddop422/CAR-CRASH-GAME-BY-SIDD/actions)
