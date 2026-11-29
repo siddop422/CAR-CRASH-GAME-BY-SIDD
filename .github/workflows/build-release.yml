@@ -6,8 +6,6 @@ on:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 concurrency:
   group: car-crash-game-release
@@ -16,8 +14,6 @@ concurrency:
 jobs:
   build-and-release:
     runs-on: windows-latest
-    environment:
-      name: github-pages
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -104,20 +100,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Windows launcher compilation failed.' }
           Remove-Item 'release/game.html.gz'
           Write-Host "Launcher size: $([Math]::Round((Get-Item 'release/CarCrashGame-1.0.0.exe').Length / 1KB, 1)) KB"
-
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
-        with:
-          enablement: true
-
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
-
-      - name: Deploy GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
 
       - name: Publish version 1.0.0 release
         uses: softprops/action-gh-release@v2
