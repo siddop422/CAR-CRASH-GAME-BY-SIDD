@@ -53,7 +53,7 @@ function singleFileOutput(): Plugin {
 
       html = html.replace(/<link\b(?=[^>]*\brel=["']modulepreload["'])[^>]*>/gi, '');
       if (/<script\b[^>]*\bsrc\s*=|<link\b[^>]*\bhref\s*=/i.test(html)) {
-        throw new Error('External script or link references remain: ' + ((html.match(/<(?:script|link)\\b[^>]*(?:src|href)\\s*=[^>]*>/gi) || []).join(' | ')));
+        throw new Error('External script or link references remain in HTML head/body: ' + html.slice(0, 2400));
       }
       htmlAsset.source = html;
       delete bundle[entry[0].fileName];
