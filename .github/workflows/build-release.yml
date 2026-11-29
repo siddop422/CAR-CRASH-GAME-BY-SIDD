@@ -33,6 +33,7 @@ jobs:
           $archive = Join-Path $env:RUNNER_TEMP 'car-crash-source.tar.gz'
           [IO.File]::WriteAllBytes($archive, [Convert]::FromBase64String($encoded))
           tar -xzf $archive -C $PWD
+          Copy-Item 'build-config/vite.config.ts' 'vite.config.ts' -Force
           foreach ($required in @('src/App.tsx','src/three/VehicleSceneManager.ts','src/sim/damageDeformation.ts','package.json','vite.config.ts')) {
             if (!(Test-Path $required)) { throw "Required project source is missing: $required" }
           }
