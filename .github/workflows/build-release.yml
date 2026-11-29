@@ -120,7 +120,7 @@ jobs:
             }
           };
           fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
-          '@ | Set-Content -Path 'configure-desktop.cjs -Encoding UTF8
+          '@ | Set-Content -Path 'configure-desktop.cjs' -Encoding UTF8
           node configure-desktop.cjs
           if (!(Test-Path 'electron-main.cjs')) { throw 'Electron game host is missing.' }
 
