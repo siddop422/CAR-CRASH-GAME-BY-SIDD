@@ -24,35 +24,35 @@ function singleFileOutput(): Plugin {
         (item) => item.type === 'chunk' && item.isEntry
       );
       if (entry.length !== 1 || entry[0].type !== 'chunk') {
-        throw new Error(`Expected one JavaScript entry chunk, found ${entry.length}`);
+        throw new Error('Expected one JavaScript entry chunk, found ' + entry.length);
       }
       if (entry[0].imports.length || entry[0].dynamicImports.length) {
         throw new Error('Code-split JavaScript remains; the offline HTML must be self-contained.');
       }
 
       let html = String(htmlAsset.source);
-      const js = entry[0].code.replace(/<\\/script/gi, '<\\\\/script');
-      const jsTag = /<script\\b(?=[^>]*\\bsrc=["'][^"']+["'])[^>]*>\\s*<\\/script>/i;
+      const js = entry[0].code.replace(/<\/script/gi, '<\\/script');
+      const jsTag = /<script\b(?=[^>]*\bsrc=["'][^"']+["'])[^>]*>\s*<\/script>/i;
       if (!jsTag.test(html)) throw new Error('Built HTML has no JavaScript entry tag.');
-      html = html.replace(jsTag, `<script type="module">${js}</script>`);
+      html = html.replace(jsTag, '<script type="module">' + js + '</script>');
 
       const cssAssets = Object.values(bundle).filter(
         (item) => item.type === 'asset' && item.fileName.endsWith('.css')
       );
       if (cssAssets.length > 1) {
-        throw new Error(`Expected one stylesheet, found ${cssAssets.length}`);
+        throw new Error('Expected one stylesheet, found ' + cssAssets.length);
       }
       for (const css of cssAssets) {
         if (css.type !== 'asset') continue;
-        const cssText = String(css.source).replace(/<\\/style/gi, '<\\\\/style');
-        const cssLink = /<link\\b(?=[^>]*\\brel=["']stylesheet["'])[^>]*>/i;
+        const cssText = String(css.source).replace(/<\/style/gi, '<\\/style');
+        const cssLink = /<link\b(?=[^>]*\brel=["']stylesheet["'])[^>]*>/i;
         if (!cssLink.test(html)) throw new Error('Built HTML has no stylesheet link to inline.');
-        html = html.replace(cssLink, `<style>${cssText}</style>`);
+        html = html.replace(cssLink, '<style>' + cssText + '</style>');
         delete bundle[css.fileName];
       }
 
-      html = html.replace(/<link\\b(?=[^>]*\\brel=["']modulepreload["'])[^>]*>/gi, '');
-      if (/<script\\b[^>]*\\bsrc\\s*=|<link\\b[^>]*\\bhref\\s*=/i.test(html)) {
+      html = html.replace(/<link\b(?=[^>]*\brel=["']modulepreload["'])[^>]*>/gi, '');
+      if (/<script\b[^>]*\bsrc\s*=|<link\b[^>]*\bhref\s*=/i.test(html)) {
         throw new Error('External script or link references remain in the generated HTML.');
       }
       htmlAsset.source = html;
