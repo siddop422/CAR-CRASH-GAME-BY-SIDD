@@ -246,6 +246,7 @@ jobs:
           } else {
             "exists=false" >> $env:GITHUB_OUTPUT
           }
+          $global:LASTEXITCODE = 0
 
       - name: Publish v1.1.0 GitHub release
         if: steps.release_tag.outputs.exists != 'true'
