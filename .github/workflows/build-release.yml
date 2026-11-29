@@ -1,4 +1,5 @@
-name: Build, deploy and release
+name: Build, verify and release
+
 on:
   push:
     branches: [main]
@@ -15,15 +16,16 @@ jobs:
   build-and-release:
     runs-on: windows-latest
     steps:
-      - name: Check out source
+      - name: Check out latest game source
         uses: actions/checkout@v4
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 24
+          cache: npm
 
-      - name: Restore compact source archive
+      - name: Restore latest compressed source archive
         shell: pwsh
         run: |
           $parts = Get-ChildItem 'source/chunk-*.b64' | Sort-Object Name
@@ -31,77 +33,85 @@ jobs:
           $encoded = ($parts | ForEach-Object { (Get-Content $_.FullName -Raw).Trim() }) -join ''
           $archive = Join-Path $env:RUNNER_TEMP 'car-crash-source.tar.gz'
           [IO.File]::WriteAllBytes($archive, [Convert]::FromBase64String($encoded))
-          tar -xzf $archive
-          if (!(Test-Path 'src/App.tsx')) { throw 'The game source archive did not extract correctly.' }
-          # Vite 8 uses Oxc for minification; the legacy esbuild setting requires an extra dependency.
-          $viteConfig = [IO.File]::ReadAllText('vite.config.ts')
-          if (!$viteConfig.Contains("minify: 'esbuild'")) { throw 'Expected Vite minifier setting was not found.' }
-          $viteConfig = $viteConfig.Replace("minify: 'esbuild'", "minify: 'oxc'")
-          [IO.File]::WriteAllText('vite.config.ts', $viteConfig, [Text.UTF8Encoding]::new($false))
+          tar -xzf $archive -C $PWD
+          foreach ($required in @('src/App.tsx','src/three/VehicleSceneManager.ts','src/sim/damageDeformation.ts','package.json','vite.config.ts')) {
+            if (!(Test-Path $required)) { throw "Required project source is missing: $required" }
+          }
+          Write-Host "Restored source archive: $((Get-Item $archive).Length) bytes"
 
       - name: Install game build dependencies
         run: npm install --no-audit --no-fund
 
+      - name: Type-check TypeScript
+        run: npm run lint
+
+      - name: Run simulation and damage tests
+        run: npm test
+
       - name: Build single-file offline game
         run: npm run build
 
-      - name: Verify the offline HTML build
+      - name: Verify self-contained offline HTML
         shell: pwsh
         run: |
           $htmlPath = 'dist/index.html'
           if (!(Test-Path $htmlPath)) { throw 'Vite did not produce dist/index.html.' }
           $html = Get-Content $htmlPath -Raw
-          if ($html -match '<script\b[^>]*\bsrc\s*=') { throw 'An external JavaScript file remains in the build.' }
-          if ($html -match '<link\b[^>]*\bhref\s*=') { throw 'An external stylesheet remains in the build.' }
-          if ($html -match 'fonts\.googleapis\.com|fonts\.gstatic\.com') { throw 'The build still references Google Fonts.' }
-          Write-Host "Single-file HTML size: $([Math]::Round((Get-Item $htmlPath).Length / 1MB, 2)) MB"
+          if ($html -notmatch '<script type="module">') { throw 'The game JavaScript was not inlined.' }
+          if ($html -match '<script\b[^>]*\bsrc\s*=|<link\b[^>]*\bhref\s*=') { throw 'An external script, stylesheet, or linked asset remains.' }
+          if ($html -match 'fonts\.googleapis\.com|fonts\.gstatic\.com') { throw 'The build still requests remote fonts.' }
+          if ($html -match 'src="/assets/|href="/assets/') { throw 'The game still depends on external build assets.' }
+          $size = (Get-Item $htmlPath).Length
+          if ($size -lt 100KB) { throw "Generated HTML is unexpectedly small ($size bytes)." }
+          Write-Host "Verified self-contained HTML: $size bytes ($([Math]::Round($size / 1MB, 2)) MB)"
 
-      - name: Create portable HTML folder and ZIP
+      - name: Create HTML launcher package
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path 'release/CarCrashGame-Portable' | Out-Null
-          Copy-Item 'dist/index.html' 'release/CarCrashGame-Portable/index.html'
+          $version = '1.1.0'
+          $htmlDir = "release/CarCrashGame-$version-HTML-Portable"
+          New-Item -ItemType Directory -Force -Path $htmlDir | Out-Null
+          Copy-Item 'dist/index.html' "$htmlDir/index.html"
           @'
-          CAR CRASH GAME — BY SIDD
-          Version 1.0.1
+          @echo off
+          setlocal
+          cd /d "%~dp0"
+          start "" "index.html"
+          '@ | Set-Content -Path "$htmlDir/Launch-Game.bat" -Encoding ASCII
+          @'
+          CAR CRASH GAME — APEX 3D
+          Version 1.1.0
 
           HOW TO PLAY
           1. Extract this ZIP.
-          2. Open the CarCrashGame-Portable folder.
-          3. Double-click index.html.
+          2. Open the CarCrashGame-1.1.0-HTML-Portable folder.
+          3. Double-click Launch-Game.bat, or open index.html directly.
 
-          No installer, Node.js, npm, local server, or internet connection is required.
-          Use a recent desktop browser with WebGL enabled for the best experience.
-          Your graphics settings are stored in the browser's local storage.
+          This is the complete game in one offline HTML file. No Node.js, npm,
+          local server, installer, internet access, or remote fonts are required.
+          Use a modern desktop browser with WebGL enabled.
+          Graphics settings are saved locally by your browser.
+          '@ | Set-Content -Path "$htmlDir/README.txt" -Encoding UTF8
 
-          This folder build is the full game as one standalone HTML file.
-          Keep index.html in the folder and double-click it whenever you want to play.
-          '@ | Set-Content -Path 'release/CarCrashGame-Portable/README.txt' -Encoding UTF8
-          Compress-Archive -Path 'release/CarCrashGame-Portable' -DestinationPath 'release/CarCrashGame-1.0.1-Portable.zip' -CompressionLevel Optimal -Force
-
-      - name: Install standalone Windows app runtime and packager
+      - name: Install Electron and Windows packager
         run: npm install --save-dev electron@45.5.0 electron-builder@26.18.1 --no-audit --no-fund
 
-      - name: Configure standalone desktop package
+      - name: Configure minimal self-contained desktop package
         shell: pwsh
         run: |
           @'
           const fs = require('node:fs');
           const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-          pkg.version = '1.0.1';
+          pkg.version = '1.1.0';
           pkg.main = 'electron-main.cjs';
-          // All React/Three.js code is already bundled inside dist/index.html.
-          // Do not copy unused frontend packages into the Windows app.
+          // The complete React/Three.js game is already in dist/index.html.
+          // The packaged app therefore needs no frontend node_modules at runtime.
           pkg.dependencies = {};
           pkg.build = {
             appId: 'com.siddop422.carcrashgame',
             productName: 'CAR CRASH GAME',
             directories: { output: 'release/electron' },
-            files: [
-              'dist/index.html',
-              'electron-main.cjs',
-              'package.json'
-            ],
+            files: ['dist/index.html', 'electron-main.cjs', 'package.json'],
             asar: true,
             compression: 'maximum',
             win: {
@@ -110,46 +120,162 @@ jobs:
             }
           };
           fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
-          '@ | Set-Content -Path 'configure-desktop.cjs' -Encoding UTF8
+          '@ | Set-Content -Path 'configure-desktop.cjs -Encoding UTF8
           node configure-desktop.cjs
           if (!(Test-Path 'electron-main.cjs')) { throw 'Electron game host is missing.' }
 
-      - name: Build single-file standalone Windows game EXE
+      - name: Build single-file Windows x64 EXE
         run: npx electron-builder --win portable --x64 --publish never
 
-      - name: Verify the EXE includes the game runtime
+      - name: Verify standalone executable
         shell: pwsh
         run: |
-          $exe = Get-Item 'release/electron/CarCrashGame-1.0.1-Standalone.exe'
-          # A real Electron portable app contains Chromium, its runtime libraries and the game.
-          # A tiny browser-opening stub must never pass this check.
+          $exe = Get-Item 'release/electron/CarCrashGame-1.1.0-Standalone.exe'
           if ($exe.Length -lt 50MB) {
-            throw "Standalone EXE is only $($exe.Length) bytes. Chromium runtime was not bundled."
+            throw "Standalone EXE is only $($exe.Length) bytes; the Chromium runtime may not be bundled."
           }
-          Write-Host "Standalone game EXE: $([Math]::Round($exe.Length / 1MB, 1)) MB"
-          Write-Host "The game and Chromium runtime are bundled inside this portable executable."
+          Write-Host "Standalone Windows x64 EXE: $($exe.Length) bytes ($([Math]::Round($exe.Length / 1MB, 1)) MB)"
 
-      - name: Publish version 1.0.1 release
+      - name: Compress EXE-only ZIP, HTML ZIP and complete ZIP
+        shell: pwsh
+        run: |
+          $version = '1.1.0'
+          $exe = (Resolve-Path 'release/electron/CarCrashGame-1.1.0-Standalone.exe').Path
+          $exeZip = "release/CarCrashGame-$version-EXE-Only.zip"
+          $htmlZip = "release/CarCrashGame-$version-HTML-Portable.zip"
+          $completeDir = "release/CarCrashGame-$version-Complete"
+          $completeZip = "release/CarCrashGame-$version-Complete.zip"
+
+          function Compress-HighZip([string]$sourcePath, [string]$destinationZip) {
+            $destinationZip = [IO.Path]::GetFullPath($destinationZip)
+            $sevenZip = (Get-Command '7z.exe' -ErrorAction SilentlyContinue).Source
+            if (!$sevenZip -and (Test-Path 'C:\Program Files\7-Zip\7z.exe')) { $sevenZip = 'C:\Program Files\7-Zip\7z.exe' }
+            if ($sevenZip) {
+              $sourceFull = [IO.Path]::GetFullPath($sourcePath)
+              $parent = Split-Path $sourceFull -Parent
+              $leaf = Split-Path $sourceFull -Leaf
+              Push-Location $parent
+              try {
+                & $sevenZip a -tzip -mx=9 -mm=Deflate -mfb=258 -mpass=15 $destinationZip $leaf | Out-Host
+                if ($LASTEXITCODE -ne 0) { throw "7-Zip failed for $sourcePath" }
+              } finally { Pop-Location }
+            } else {
+              Compress-Archive -LiteralPath $sourcePath -DestinationPath $destinationZip -CompressionLevel Optimal -Force
+            }
+          }
+
+          # The EXE-only archive is deliberately created from the EXE itself, not a folder.
+          Compress-HighZip $exe $exeZip
+          Compress-HighZip "release/CarCrashGame-$version-HTML-Portable" $htmlZip
+
+          New-Item -ItemType Directory -Force -Path "$completeDir/HTML-Portable" | Out-Null
+          Copy-Item $exe "$completeDir/CarCrashGame-$version-Standalone.exe"
+          Copy-Item "release/CarCrashGame-$version-HTML-Portable/*" "$completeDir/HTML-Portable/" -Recurse
+          Compress-HighZip $completeDir $completeZip
+
+          # Extract and compare the EXE-only ZIP so the package is proven to contain one identical EXE.
+          $verifyDir = Join-Path $env:RUNNER_TEMP 'exe-zip-verify'
+          Remove-Item $verifyDir -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive -LiteralPath $exeZip -DestinationPath $verifyDir -Force
+          $files = @(Get-ChildItem $verifyDir -File -Recurse)
+          if ($files.Count -ne 1 -or $files[0].Extension -ne '.exe') {
+            throw "EXE-only ZIP must contain exactly one .exe; found $($files.Count) file(s)."
+          }
+          $exeHash = (Get-FileHash $exe -Algorithm SHA256).Hash
+          $zipExeHash = (Get-FileHash $files[0].FullName -Algorithm SHA256).Hash
+          if ($exeHash -ne $zipExeHash) { throw 'The EXE inside the ZIP differs from the standalone EXE.' }
+
+          # Extract the HTML ZIP and verify its launcher and single HTML payload.
+          $htmlVerify = Join-Path $env:RUNNER_TEMP 'html-zip-verify'
+          Remove-Item $htmlVerify -Recurse -Force -ErrorAction SilentlyContinue
+          Expand-Archive -LiteralPath $htmlZip -DestinationPath $htmlVerify -Force
+          if (!(Get-ChildItem $htmlVerify -Filter 'index.html' -Recurse) -or !(Get-ChildItem $htmlVerify -Filter 'Launch-Game.bat' -Recurse)) {
+            throw 'HTML ZIP is missing index.html or Launch-Game.bat.'
+          }
+
+          $exeBytes = (Get-Item $exe).Length
+          $exeZipBytes = (Get-Item $exeZip).Length
+          $htmlBytes = (Get-Item 'dist/index.html').Length
+          $htmlZipBytes = (Get-Item $htmlZip).Length
+          $completeBytes = (Get-Item $completeZip).Length
+          $saved = [Math]::Round((1 - ($exeZipBytes / $exeBytes)) * 100, 2)
+          @"
+          CAR CRASH GAME 1.1.0 — PACKAGE SIZES
+          Standalone EXE: $exeBytes bytes ($([Math]::Round($exeBytes / 1MB, 2)) MB)
+          EXE-only ZIP: $exeZipBytes bytes ($([Math]::Round($exeZipBytes / 1MB, 2)) MB)
+          EXE ZIP savings: $saved %
+          Single HTML: $htmlBytes bytes ($([Math]::Round($htmlBytes / 1MB, 2)) MB)
+          HTML launcher ZIP: $htmlZipBytes bytes ($([Math]::Round($htmlZipBytes / 1KB, 1)) KB)
+          Complete ZIP: $completeBytes bytes ($([Math]::Round($completeBytes / 1MB, 2)) MB)
+          EXE SHA256: $exeHash
+          EXE-in-ZIP SHA256: $zipExeHash
+          "@ | Set-Content -Path 'release/RELEASE-SIZES.txt' -Encoding UTF8
+
+          $assets = @($exe, $exeZip, $htmlZip, $completeZip, (Resolve-Path 'dist/index.html').Path)
+          $checksumLines = foreach ($asset in $assets) {
+            $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $([IO.Path]::GetFileName($asset))"
+          }
+          $checksumLines | Set-Content -Path 'release/SHA256SUMS.txt' -Encoding ASCII
+          Get-Content 'release/RELEASE-SIZES.txt'
+          Get-Content 'release/SHA256SUMS.txt'
+
+      - name: Upload complete build packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: CAR-CRASH-GAME-v1.1.0-ALL-PACKAGES
+          path: |
+            release/electron/CarCrashGame-1.1.0-Standalone.exe
+            release/CarCrashGame-1.1.0-EXE-Only.zip
+            release/CarCrashGame-1.1.0-HTML-Portable.zip
+            release/CarCrashGame-1.1.0-Complete.zip
+            release/RELEASE-SIZES.txt
+            release/SHA256SUMS.txt
+            dist/index.html
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Check whether this version tag already exists
+        id: release_tag
+        shell: pwsh
+        run: |
+          git ls-remote --exit-code --tags origin refs/tags/v1.1.0 *> $null
+          if ($LASTEXITCODE -eq 0) {
+            "exists=true" >> $env:GITHUB_OUTPUT
+            Write-Host 'v1.1.0 already exists; CI passed but will not overwrite a published release.'
+          } else {
+            "exists=false" >> $env:GITHUB_OUTPUT
+          }
+
+      - name: Publish v1.1.0 GitHub release
+        if: steps.release_tag.outputs.exists != 'true'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.1
+          tag_name: v1.1.0
           target_commitish: ${{ github.sha }}
-          name: CAR CRASH GAME v1.0.1 — Standalone Windows
+          name: CAR CRASH GAME v1.1.0 — Apex 3D Upgrade
           body: |
-            ## Standalone Windows game
+            ## CAR CRASH GAME — APEX 3D (v1.1.0)
 
-            The Windows EXE now bundles the game and its Chromium runtime. It opens as its own desktop game window and does not launch Chrome, Edge, or another installed browser.
+            Updated to the latest supplied Apex 3D automotive crash-simulation source.
 
-            - **Standalone EXE:** one portable Windows x64 executable containing the game and browser engine.
-            - **Portable HTML ZIP:** extract and double-click index.html to play in a browser.
-            - **Standalone HTML:** one-file browser build.
+            ### Downloads
+            - **Standalone Windows x64 EXE:** complete game plus Chromium runtime in one portable executable.
+            - **EXE-only ZIP:** contains exactly one file — the standalone EXE.
+            - **HTML launcher ZIP:** offline `index.html`, `Launch-Game.bat`, and instructions.
+            - **Complete ZIP:** includes both the standalone EXE and the portable HTML edition.
+            - **Single HTML:** direct browser build.
 
-            The standalone EXE is much larger than the previous browser launcher because it includes Chromium. No separate game files or browser installation are needed.
+            The HTML edition is self-contained and offline. The EXE is unsigned; Windows SmartScreen may show an unsigned-app warning. Package sizes and SHA-256 hashes are attached.
           make_latest: true
           generate_release_notes: true
           files: |
-            release/electron/CarCrashGame-1.0.1-Standalone.exe
-            release/CarCrashGame-1.0.1-Portable.zip
+            release/electron/CarCrashGame-1.1.0-Standalone.exe
+            release/CarCrashGame-1.1.0-EXE-Only.zip
+            release/CarCrashGame-1.1.0-HTML-Portable.zip
+            release/CarCrashGame-1.1.0-Complete.zip
             dist/index.html
+            release/RELEASE-SIZES.txt
+            release/SHA256SUMS.txt
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

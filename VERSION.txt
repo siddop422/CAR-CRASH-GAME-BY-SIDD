@@ -1,1 +1,5 @@
-CAR CRASH GAME by SIDD\nVersion: 1.0.1\nRelease tag: v1.0.1\nBuild: Electron 45.5.0 + Chromium portable Windows x64 app; offline single-file HTML build\n
+CAR CRASH GAME by SIDD
+Version: 1.1.0
+Release tag: v1.1.0
+Application: Apex 3D Automotive & Crash Physics Studio
+Build: Electron 45.5.0 + Chromium portable Windows x64 app; self-contained offline single-file HTML; EXE-only ZIP; HTML launcher ZIP; complete ZIP
