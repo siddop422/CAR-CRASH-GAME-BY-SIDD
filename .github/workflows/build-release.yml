@@ -1,0 +1,128 @@
+name: Build, deploy and release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: car-crash-game-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    environment:
+      name: github-pages
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Restore compact source archive
+        shell: pwsh
+        run: |
+          $parts = Get-ChildItem 'source/chunk-*.b64' | Sort-Object Name
+          if ($parts.Count -ne 8) { throw "Expected 8 source archive chunks, found $($parts.Count)." }
+          $encoded = ($parts | ForEach-Object { (Get-Content $_.FullName -Raw).Trim() }) -join ''
+          $archive = Join-Path $env:RUNNER_TEMP 'car-crash-source.tar.gz'
+          [IO.File]::WriteAllBytes($archive, [Convert]::FromBase64String($encoded))
+          tar -xzf $archive
+          if (!(Test-Path 'src/App.tsx')) { throw 'The game source archive did not extract correctly.' }
+
+      - name: Install build dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Build single-file offline game
+        run: npm run build
+
+      - name: Verify the offline HTML build
+        shell: pwsh
+        run: |
+          $htmlPath = 'dist/index.html'
+          if (!(Test-Path $htmlPath)) { throw 'Vite did not produce dist/index.html.' }
+          $html = Get-Content $htmlPath -Raw
+          if ($html -match '<script\b[^>]*\bsrc\s*=') { throw 'An external JavaScript file remains in the build.' }
+          if ($html -match '<link\b[^>]*\bhref\s*=') { throw 'An external stylesheet remains in the build.' }
+          if ($html -match 'fonts\.googleapis\.com|fonts\.gstatic\.com') { throw 'The build still references Google Fonts.' }
+          Write-Host "Single-file HTML size: $([Math]::Round((Get-Item $htmlPath).Length / 1MB, 2)) MB"
+
+      - name: Create portable folder and ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path 'release/CarCrashGame-Portable' | Out-Null
+          Copy-Item 'dist/index.html' 'release/CarCrashGame-Portable/index.html'
+          @'
+          CAR CRASH GAME — BY SIDD
+          Version 1.0.0
+
+          HOW TO PLAY
+          1. Extract this ZIP.
+          2. Open the CarCrashGame-Portable folder.
+          3. Double-click index.html.
+
+          No installer, Node.js, npm, local server, or internet connection is required.
+          Use a recent desktop browser with WebGL enabled for the best experience.
+          Your graphics settings are stored in this browser's local storage.
+
+          This is the complete game in one HTML file. Keep index.html in the folder
+          and open it directly whenever you want to play.
+          '@ | Set-Content -Path 'release/CarCrashGame-Portable/README.txt' -Encoding UTF8
+          Compress-Archive -Path 'release/CarCrashGame-Portable' -DestinationPath 'release/CarCrashGame-1.0.0-Portable.zip' -CompressionLevel Optimal -Force
+
+      - name: Build highly compressed Windows launcher
+        shell: pwsh
+        run: |
+          $inputStream = [IO.File]::OpenRead('dist/index.html')
+          $outputStream = [IO.File]::Create('release/game.html.gz')
+          $gzip = [IO.Compression.GZipStream]::new($outputStream, [IO.Compression.CompressionLevel]::Optimal)
+          try {
+            $inputStream.CopyTo($gzip)
+          }
+          finally {
+            $gzip.Dispose()
+            $outputStream.Dispose()
+            $inputStream.Dispose()
+          }
+
+          $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          if (!(Test-Path $compiler)) { throw "C# compiler not found: $compiler" }
+          & $compiler /nologo /target:winexe /optimize+ /platform:anycpu /out:release/CarCrashGame-1.0.0.exe /resource:release/game.html.gz,CarCrashGame.game.gz /reference:System.Windows.Forms.dll /reference:System.IO.Compression.dll Launcher.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Windows launcher compilation failed.' }
+          Remove-Item 'release/game.html.gz'
+          Write-Host "Launcher size: $([Math]::Round((Get-Item 'release/CarCrashGame-1.0.0.exe').Length / 1KB, 1)) KB"
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
+      - name: Publish version 1.0.0 release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0
+          target_commitish: ${{ github.sha }}
+          name: CAR CRASH GAME v1.0.0
+          make_latest: true
+          generate_release_notes: true
+          files: |
+            release/CarCrashGame-1.0.0.exe
+            release/CarCrashGame-1.0.0-Portable.zip
+            dist/index.html
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
