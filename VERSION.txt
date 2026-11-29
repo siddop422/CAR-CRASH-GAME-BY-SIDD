@@ -1,4 +1,1 @@
-CAR CRASH GAME by SIDD
-Version: 1.0.0
-Release tag: v1.0.0
-Build: GitHub Actions (Windows x64 launcher + standalone offline HTML)
+CAR CRASH GAME by SIDD\nVersion: 1.0.1\nRelease tag: v1.0.1\nBuild: Electron 45.5.0 + Chromium portable Windows x64 app; offline single-file HTML build\n
