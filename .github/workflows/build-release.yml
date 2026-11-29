@@ -37,6 +37,11 @@ jobs:
           [IO.File]::WriteAllBytes($archive, [Convert]::FromBase64String($encoded))
           tar -xzf $archive
           if (!(Test-Path 'src/App.tsx')) { throw 'The game source archive did not extract correctly.' }
+          # Vite 8 uses Oxc for minification; the legacy esbuild setting requires an extra dependency.
+          $viteConfig = [IO.File]::ReadAllText('vite.config.ts')
+          if (!$viteConfig.Contains("minify: 'esbuild'")) { throw 'Expected Vite minifier setting was not found.' }
+          $viteConfig = $viteConfig.Replace("minify: 'esbuild'", "minify: 'oxc'")
+          [IO.File]::WriteAllText('vite.config.ts', $viteConfig, [Text.UTF8Encoding]::new($false))
 
       - name: Install build dependencies
         run: npm install --no-audit --no-fund
